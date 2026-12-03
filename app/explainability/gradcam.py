@@ -203,6 +203,24 @@ class GradCAM:
                     inputs=feature
                 )[0]
 
+                print("\n========== GRADIENT DIAGNOSTICS ==========")
+
+                print("Feature shape:", feature.shape)
+                print("Gradient shape:", gradients.shape)
+
+                print("Feature mean:", feature.detach().mean().item())
+                print("Feature std:", feature.detach().std().item())
+
+                print("Gradient mean:", gradients.mean().item())
+                print("Gradient std:", gradients.std().item())
+                print("Gradient max abs:", gradients.abs().max().item())
+
+                print("Non-zero gradients:", (gradients != 0).sum().item())
+
+                print("Target score:", target_score.item())
+                print("Matching IoU:", best_iou)
+                print("Anchor index:", anchor_index)
+
                 # Grad-CAM channel weights
                 weights = gradients.mean(
                     dim=(2, 3),
@@ -213,6 +231,14 @@ class GradCAM:
                 cam = torch.relu(cam)
 
                 cam = cam.squeeze().detach().cpu().numpy()
+
+                print("\n========== RAW CAM DIAGNOSTICS ==========")
+
+                print("Raw CAM shape:", cam.shape)
+                print("Raw CAM min:", cam.min())
+                print("Raw CAM max:", cam.max())
+                print("Raw CAM mean:", cam.mean())
+                print("Positive pixels:", (cam > 0).sum())
 
             # Normalize heatmap
             cam_min = cam.min()
