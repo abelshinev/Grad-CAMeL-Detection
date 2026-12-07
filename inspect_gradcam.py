@@ -10,7 +10,7 @@ MODEL_PATH = "models/last.pt"
 IMAGE_PATH = "xray_00009.png"
 
 model = YOLO(MODEL_PATH)
-gradcam = GradCAM(model, target_layer_index=20)
+gradcam = GradCAM(model, target_layer_index=21)
 
 image = cv2.imread(IMAGE_PATH)
 
@@ -151,3 +151,133 @@ inside_box = (
 )
 
 print("Maximum activation inside box:", inside_box)
+
+
+# Normalize symmetrically around zero
+limit = np.max(np.abs(cam)) + 1e-8
+
+signed_cam = cam / limit
+
+plt.figure(figsize=(8, 6))
+
+plt.imshow(
+    signed_cam,
+    cmap="seismic",
+    vmin=-1,
+    vmax=1
+)
+
+plt.colorbar(label="Signed attribution")
+plt.title("Signed Grad-CAM")
+plt.axis("off")
+plt.show()
+
+plt.figure(figsize=(9, 9))
+
+plt.imshow(image_rgb)
+plt.imshow(
+    signed_cam,
+    cmap="seismic",
+    alpha=0.45,
+    vmin=-1,
+    vmax=1
+)
+
+plt.title("Signed Grad-CAM Overlay")
+plt.axis("off")
+plt.show()
+
+
+# ==========================================
+# GRAD-CAM PERTURBATION TEST
+# ==========================================
+
+def get_baton_confidence(image):
+    """Run YOLO and return the highest Baton confidence."""
+
+    results = model.predict(
+        image,
+        imgsz=640,
+        conf=0.01,
+        rect=False,
+        verbose=False
+    )
+
+    boxes = results[0].boxes
+
+    if boxes is None or len(boxes) == 0:
+        return 0.0
+
+    class_ids = boxes.cls.cpu().numpy().astype(int)
+    confidences = boxes.conf.cpu().numpy()
+
+    baton_scores = confidences[class_ids == class_id]
+
+    if len(baton_scores) == 0:
+        return 0.0
+
+    return float(baton_scores.max())
+
+
+# Original image
+original_conf = get_baton_confidence(image)
+
+# Copy image and blur the detected object
+object_blurred = image.copy()
+
+x1, y1, x2, y2 = box.astype(int)
+
+roi = object_blurred[y1:y2, x1:x2]
+
+object_blurred[y1:y2, x1:x2] = cv2.GaussianBlur(
+    roi,
+    (31, 31),
+    0
+)
+
+# Blur an equally sized background region
+background_blurred = image.copy()
+
+# Choose a background region to the left of the detection
+bg_x1 = max(0, x1 - (x2 - x1) - 10)
+bg_x2 = x1 - 10
+
+bg_y1 = y1
+bg_y2 = min(image.shape[0], y2)
+
+if bg_x2 > bg_x1:
+    bg_roi = background_blurred[bg_y1:bg_y2, bg_x1:bg_x2]
+
+    background_blurred[bg_y1:bg_y2, bg_x1:bg_x2] = (
+        cv2.GaussianBlur(bg_roi, (31, 31), 0)
+    )
+else:
+    raise ValueError("Not enough background space for comparison.")
+
+object_conf = get_baton_confidence(object_blurred)
+background_conf = get_baton_confidence(background_blurred)
+
+print("\n========== PERTURBATION TEST ==========")
+print(f"Original confidence:  {original_conf:.4f}")
+print(f"Object blurred:       {object_conf:.4f}")
+print(f"Background blurred:   {background_conf:.4f}")
+
+print("\nConfidence drops:")
+print(f"Object:     {original_conf - object_conf:.4f}")
+print(f"Background: {original_conf - background_conf:.4f}")
+
+
+# Visual comparison
+fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+
+for ax, img, title in zip(
+    axes,
+    [image, object_blurred, background_blurred],
+    ["Original", "Baton region blurred", "Background blurred"]
+):
+    ax.imshow(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+    ax.set_title(title)
+    ax.axis("off")
+
+plt.tight_layout()
+plt.show()

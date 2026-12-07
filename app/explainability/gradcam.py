@@ -227,10 +227,112 @@ class GradCAM:
                     keepdim=True
                 )
 
-                cam = (weights * feature).sum(dim=1)
-                cam = torch.relu(cam)
+                # Weighted activation BEFORE ReLU
+                weighted_features = (weights * feature).sum(dim=1)
 
-                cam = cam.squeeze().detach().cpu().numpy()
+                print("\n========== WEIGHTED ACTIVATION ==========")
+
+                print("Before ReLU:")
+                print("Min:", weighted_features.min().item())
+                print("Max:", weighted_features.max().item())
+                print("Mean:", weighted_features.mean().item())
+                print("Positive:", (weighted_features > 0).sum().item())
+                print("Negative:", (weighted_features < 0).sum().item())
+
+                # Apply ReLU
+                # Preserve positive and negative contributions
+                cam = weighted_features.squeeze().detach().cpu().numpy()
+                print("\nAfter ReLU:")
+                print("Positive:", (cam > 0).sum().item())
+
+                raw = weighted_features.squeeze().detach().cpu().numpy()
+
+                # Map positive activations back to image dimensions
+                positive = np.maximum(raw, 0)
+
+                positive = cv2.resize(
+                    positive,
+                    (640, 640)
+                )
+
+                # Positive CAM statistics in original image coordinates
+                x1, y1, x2, y2 = map(int, detection_box)
+
+                mask = np.zeros(positive.shape, dtype=bool)
+                mask[y1:y2, x1:x2] = True
+
+                inside = positive[mask]
+                outside = positive[~mask]
+
+                total_activation = positive.sum() + 1e-8
+
+                inside_activation_share = inside.sum() / total_activation
+                outside_activation_share = outside.sum() / total_activation
+
+                print("\n========== POSITIVE CAM ANALYSIS ==========")
+
+                print("Inside mean:", inside.mean())
+                print("Outside mean:", outside.mean())
+
+                print("Inside maximum:", inside.max())
+                print("Outside maximum:", outside.max())
+
+                print("Inside activation share:", inside_activation_share)
+                print("Outside activation share:", outside_activation_share)
+
+                print(
+                    "Inside area percentage:",
+                    mask.mean()
+                )
+
+                # Fraction of positive CAM mass inside the box
+                print(
+                    "Activation share / area share:",
+                    inside_activation_share / (mask.mean() + 1e-8)
+                )
+
+                # Undo letterboxing
+                top = metadata["top"]
+                left = metadata["left"]
+                h = metadata["new_height"]
+                w = metadata["new_width"]
+
+                positive = positive[top:top+h, left:left+w]
+
+                positive = cv2.resize(
+                    positive,
+                    (original_image.shape[1], original_image.shape[0])
+                )
+
+                # Calculate positive activation inside bounding box
+                x1, y1, x2, y2 = map(int, detection_box)
+
+                inside = positive[y1:y2, x1:x2]
+
+                print("Positive activation inside box:", (inside > 0).sum())
+                print("Maximum inside box:", inside.max())
+                print("Maximum overall:", positive.max())
+
+                # Convert to NumPy
+
+                # Visualize BEFORE and AFTER ReLU
+                import matplotlib.pyplot as plt
+
+                raw_cam = weighted_features.squeeze().detach().cpu().numpy()
+
+                fig, axes = plt.subplots(1, 2, figsize=(10, 5))
+
+                axes[0].imshow(raw_cam, cmap="seismic")
+                axes[0].set_title("Raw weighted activation")
+
+                axes[1].imshow(np.maximum(raw_cam, 0), cmap="jet")
+                axes[1].set_title("After ReLU")
+
+                for ax in axes:
+                    ax.axis("off")
+
+                plt.tight_layout()
+                plt.show()
 
                 print("\n========== RAW CAM DIAGNOSTICS ==========")
 
