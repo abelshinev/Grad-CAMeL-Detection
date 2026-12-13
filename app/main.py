@@ -2,6 +2,7 @@
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
+from fastapi.middleware.cors import CORSMiddleware
 
 import cv2
 import numpy as np
@@ -18,6 +19,8 @@ from ultralytics import YOLO
 
 from app.visualization import draw_detections, encode_image
 from app.explainability.gradcam import GradCAM
+
+GRADCAM_TARGET_LAYER = 21
 
 
 # --------------------------------------------------
@@ -42,7 +45,7 @@ if not MODEL_PATH.exists():
 model = YOLO(str(MODEL_PATH))
 
 # Initialize Grad-CAM using the same loaded model
-gradcam = GradCAM(model, target_layer_index=20)
+gradcam = GradCAM(model, target_layer_index=GRADCAM_TARGET_LAYER)
 
 # Protect shared model access
 inference_lock = Lock()
@@ -56,6 +59,17 @@ app = FastAPI(
     title="PIDray Inference API",
     description="X-ray threat detection with optional Grad-CAM explainability.",
     version="0.3.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -89,7 +103,7 @@ def model_info():
         "explainability": {
             "available": True,
             "method": "Grad-CAM",
-            "target_layer": 20
+            "target_layer": GRADCAM_TARGET_LAYER
         }
     }
 
@@ -242,11 +256,14 @@ def predict(
             start_time = perf_counter()
 
             with inference_lock:
-                cam, cam_metadata = gradcam.generate(
+                cam_output = gradcam.generate(
                     original_image=image,
                     detection_box=selected["bbox"],
                     class_id=selected["class_id"]
                 )
+
+            cam = cam_output["positive_cam"]
+            cam_metadata = cam_output["metadata"]
 
             explainability_time_ms = (
                 perf_counter() - start_time
@@ -268,8 +285,9 @@ def predict(
             )
 
             explanation = {
+                "available": True,
                 "method": "Grad-CAM",
-                "target_layer": 20,
+                "target_layer": cam_metadata["target_layer"],
                 "detection_index": selected_index,
                 "class_name": selected["class_name"],
                 "confidence": selected["confidence"],
@@ -287,7 +305,8 @@ def predict(
 
     elif explain:
         explanation = {
-            "message": "No detections found. Grad-CAM was not generated."
+            "available": False,
+            "reason": "no_detections"
         }
 
     # --------------------------------------------------
